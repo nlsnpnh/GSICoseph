@@ -25,6 +25,8 @@ import {
   Table, TableBody, TableCell, TableHead, TableHeader, TableRow,
 } from "@/components/ui/table";
 import { useUnidades } from "@/data/unidades";
+import { Checkbox } from "@/components/ui/checkbox";
+import { PRIORIDADES } from "@/data/chamados";
 import { useAuth } from "@/contexts/AuthContext";
 import {
   type Contrato, type StatusContrato,
@@ -57,6 +59,8 @@ const schema = z.object({
   gestor: z.string().trim().min(2, "Informe o gestor").max(120),
   sla: z.string().trim().max(500).optional().or(z.literal("")),
   sla_dias: z.coerce.number().int().positive().nullable(),
+  sla_dias_prioridade: z.record(z.string(), z.number().int().positive().nullable().optional()),
+  recebe_chamados: z.boolean(),
   aditivos: z.array(aditivoSchema),
   apostilamentos: z.array(apostilamentoSchema),
   observacoes: z.string().max(2000).optional().or(z.literal("")),
@@ -74,7 +78,8 @@ const statusTone: Record<StatusContrato, string> = {
 const defaults: FormData = {
   numero: "", empresa: "", objeto: "", data_inicio: "", data_fim: "",
   valor_mensal: 0, valor_total: 0, unidade_ids: [],
-  fiscal: "", gestor: "", sla: "", sla_dias: null, aditivos: [], apostilamentos: [], observacoes: "",
+  fiscal: "", gestor: "", sla: "", sla_dias: null, sla_dias_prioridade: {}, recebe_chamados: true,
+  aditivos: [], apostilamentos: [], observacoes: "",
 };
 
 const fmtDate = (d: string) => (d ? new Date(d + "T00:00:00").toLocaleDateString("pt-BR") : "—");
@@ -133,6 +138,9 @@ export default function ContratosPage() {
       sla: data.sla ?? "",
       observacoes: data.observacoes ?? "",
       apostilamentos: data.apostilamentos,
+      sla_dias_prioridade: Object.fromEntries(
+        Object.entries(data.sla_dias_prioridade).filter(([, v]) => typeof v === "number" && v > 0),
+      ) as Record<string, number>,
     } as Omit<Contrato, "id">;
     try {
       if (editing) {
@@ -345,6 +353,32 @@ export default function ContratosPage() {
                   Chamados deste contrato vencem em {"{abertura + dias}"}. Sem valor, ficam sem prazo a cobrar.
                 </p>
               </Field>
+              <Field label="Prazo por prioridade (dias) — opcional, substitui o prazo acima">
+                <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
+                  {PRIORIDADES.map((p) => (
+                    <div key={p} className="space-y-1">
+                      <span className="text-[11px] text-muted-foreground">{p}</span>
+                      <Input
+                        type="number" min={1}
+                        {...form.register(`sla_dias_prioridade.${p}` as const, {
+                          setValueAs: (v) => (v === "" || v == null ? null : Number(v)),
+                        })}
+                        placeholder="—"
+                      />
+                    </div>
+                  ))}
+                </div>
+              </Field>
+              <label className="flex items-center gap-2 text-xs">
+                <Checkbox
+                  checked={form.watch("recebe_chamados")}
+                  onCheckedChange={(v) => form.setValue("recebe_chamados", v === true)}
+                />
+                Recebe chamados na Central de Chamados
+                <span className="text-muted-foreground">
+                  (desmarque em contrato de mão de obra: ele some do "Novo chamado")
+                </span>
+              </label>
             </Section>
 
             <Section title="Aditivos">

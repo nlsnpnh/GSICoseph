@@ -20,13 +20,14 @@ import {
 } from "@/components/ui/select";
 import { FioAcento } from "@/components/admin/FioAcento";
 import { TYPO } from "@/lib/design-tokens";
-import { formatarDataHora } from "@/lib/dates";
+import { deDataHoraLocal, formatarDataHora, paraDataHoraLocal } from "@/lib/dates";
 import { useAuth } from "@/contexts/AuthContext";
+import { podeMovimentarChamado } from "@/lib/permissoes";
 import { useUnidades } from "@/data/unidades";
 import { useContratos } from "@/data/contratos";
 import { useChamadoEventos } from "@/data/chamadoEventos";
 import {
-  TRANSICOES, calcVencimento, comentarChamado, empresaCurta, encerrarChamado,
+  ROTULO_GERAL, TRANSICOES, calcVencimento, comentarChamado, empresaCurta, encerrarChamado,
   mudarStatus, reabrirChamado, updateChamado, useChamado, type StatusChamado,
 } from "@/data/chamados";
 import { fmtData, statusTone, prioridadeTone, vencimentoTone } from "@/components/chamados/formatacao";
@@ -47,7 +48,8 @@ function Info({ rotulo, children }: { rotulo: string; children: React.ReactNode 
 export default function ChamadoDetalhePage() {
   const { id } = useParams<{ id: string }>();
   const navigate = useNavigate();
-  const { user, unidadeId, podeEditar, podeExcluir } = useAuth();
+  const { user, isAdmin, isGestor, isOperador, unidadeId, podeExcluir } = useAuth();
+  const gestao = isAdmin || isGestor;
   const historicoAuditoria = usePainelHistorico();
 
   const { chamado, carregando } = useChamado(id);
@@ -62,11 +64,16 @@ export default function ChamadoDetalhePage() {
   const [solucao, setSolucao] = useState("");
   const [justificativa, setJustificativa] = useState("");
   const [reabrindo, setReabrindo] = useState(false);
+  const [abertura, setAbertura] = useState("");
 
   const unidade = unidades.find((u) => u.id === chamado?.unidade_id);
   const contrato = contratos.find((c) => c.id === chamado?.contrato_id);
 
-  const podeMovimentar = podeEditar("chamados", chamado?.unidade_id ?? unidadeId);
+  // Chamado geral e lido por todos, mas so a gestao o movimenta (a RLS
+  // tambem recusa).
+  const podeMovimentar = chamado
+    ? podeMovimentarChamado({ isAdmin, isGestor, isOperador, unidadeId }, chamado)
+    : false;
   const autor = useMemo(
     () => ({ id: user?.id ?? null, nome: user?.email ?? "Sistema" }),
     [user],
@@ -77,7 +84,10 @@ export default function ChamadoDetalhePage() {
   }, [chamado]);
 
   useEffect(() => {
-    if (chamado) setResponsavel(chamado.responsavel_nome);
+    if (chamado) {
+      setResponsavel(chamado.responsavel_nome);
+      setAbertura(paraDataHoraLocal(chamado.aberto_em));
+    }
   }, [chamado]);
 
   if (carregando) {
@@ -162,6 +172,20 @@ export default function ChamadoDetalhePage() {
     }
   };
 
+  // Corrigir a abertura (so gestao) tira a marca de "estimada": a data
+  // passou a ser informada por alguem.
+  const salvarAbertura = async () => {
+    const iso = deDataHoraLocal(abertura);
+    if (!iso || paraDataHoraLocal(iso) === paraDataHoraLocal(chamado.aberto_em)) return;
+    try {
+      await updateChamado(chamado.id, { aberto_em: iso, data_abertura_estimada: false });
+      toast({ title: "Data de abertura atualizada" });
+    } catch (e) {
+      setAbertura(paraDataHoraLocal(chamado.aberto_em));
+      toast({ title: "Erro ao salvar", description: getErrorMessage(e), variant: "destructive" });
+    }
+  };
+
   // A linha do tempo conta o atendimento; a auditoria conta as mudanças de
   // campo (contrato trocado, prioridade, prazo) e quem as fez. Só admin.
   const abrirAuditoria = historicoAuditoria.acao("chamados", chamado.id, `Chamado ${chamado.numero}`);
@@ -171,7 +195,7 @@ export default function ChamadoDetalhePage() {
       <PageHeader
         eyebrow={`Chamado ${chamado.numero}`}
         title={chamado.assunto}
-        description={`${unidade?.nome ?? "—"} · ${chamado.servico} · ${chamado.categoria}`}
+        description={`${chamado.geral ? ROTULO_GERAL : unidade?.nome ?? "—"} · ${chamado.servico} · ${chamado.categoria}`}
         actions={
           <>
             {abrirAuditoria && (
@@ -197,7 +221,13 @@ export default function ChamadoDetalhePage() {
               <Info rotulo="Status">
                 <Badge variant="outline" className={statusTone[chamado.status]}>{chamado.status}</Badge>
               </Info>
-              <Info rotulo="Unidade predial">{unidade?.nome ?? "—"}</Info>
+              <Info rotulo="Unidade predial">{chamado.geral ? ROTULO_GERAL : unidade?.nome ?? "—"}</Info>
+              <Info rotulo="Origem">
+                {chamado.origem}
+                {chamado.cliente_origem && (
+                  <span className="block text-muted-foreground">{chamado.cliente_origem}</span>
+                )}
+              </Info>
               <Info rotulo="Contrato">
                 {contrato ? (
                   <>
@@ -236,7 +266,19 @@ export default function ChamadoDetalhePage() {
                 ) : "Sem prazo definido no contrato"}
               </Info>
               <Info rotulo="Aberto em">
-                <span className="tabular-nums">{formatarDataHora(chamado.aberto_em)}</span>
+                {gestao ? (
+                  <Input
+                    type="datetime-local" value={abertura} className="h-7 text-xs"
+                    onChange={(e) => setAbertura(e.target.value)} onBlur={salvarAbertura}
+                  />
+                ) : (
+                  <span className="tabular-nums">{formatarDataHora(chamado.aberto_em)}</span>
+                )}
+                {chamado.data_abertura_estimada && (
+                  <Badge variant="outline" className="mt-1 text-[10px]" title="A V2 não informou a abertura: vale a data da última ação. Fica fora do tempo médio e do SLA.">
+                    Abertura estimada
+                  </Badge>
+                )}
               </Info>
               {chamado.resolvido_em && (
                 <Info rotulo="Resolvido em">
@@ -284,6 +326,24 @@ export default function ChamadoDetalhePage() {
             </Card>
           )}
 
+          {chamado.justificativa && (
+            <Card className="overflow-hidden border-border/80 shadow-sm">
+              <FioAcento />
+              <CardHeader className="border-b border-border bg-muted/30 px-3 py-2">
+                <CardTitle className="text-[11px] font-medium uppercase tracking-[0.14em] text-foreground/70">Justificativa</CardTitle>
+              </CardHeader>
+              <CardContent>
+                <p className="whitespace-pre-wrap text-[13px] leading-relaxed">{chamado.justificativa}</p>
+              </CardContent>
+            </Card>
+          )}
+
+          {chamado.geral && !podeMovimentar && (
+            <p className="rounded-md border border-border bg-muted/40 px-3 py-2 text-xs text-muted-foreground">
+              Chamado geral, válido para todas as unidades: só para leitura. A administração e a gestão o movimentam.
+            </p>
+          )}
+
           {podeMovimentar && (
             <Card className="overflow-hidden border-border/80 shadow-sm">
               <FioAcento />
@@ -329,7 +389,11 @@ export default function ChamadoDetalhePage() {
             </Card>
           )}
 
-          <AnexosSection chamadoId={chamado.id} podeRemover={podeExcluir("chamados", chamado.unidade_id)} />
+          <AnexosSection
+            chamadoId={chamado.id}
+            podeRemover={podeExcluir("chamados", chamado.unidade_id || null)}
+            podeEnviar={podeMovimentar}
+          />
 
           <Card className="overflow-hidden border-border/80 shadow-sm">
             <FioAcento />
@@ -352,8 +416,13 @@ export default function ChamadoDetalhePage() {
               />
             </div>
             <div className="space-y-1.5">
-              <Label className="text-xs">Justificativa (opcional)</Label>
-              <Textarea value={justificativa} onChange={(e) => setJustificativa(e.target.value)} rows={3} />
+              <Label className="text-xs">
+                Justificativa {encerramento === "Cancelado" ? "*" : "(opcional)"}
+              </Label>
+              <Textarea
+                value={justificativa} onChange={(e) => setJustificativa(e.target.value)} rows={3}
+                placeholder={encerramento === "Cancelado" ? "Por que o chamado está sendo cancelado." : undefined}
+              />
             </div>
             <p className="text-xs text-muted-foreground">
               A data e a hora da conclusão são registradas automaticamente.
@@ -361,7 +430,12 @@ export default function ChamadoDetalhePage() {
           </div>
           <DialogFooter>
             <Button variant="outline" onClick={() => setEncerramento(null)}>Cancelar</Button>
-            <Button onClick={confirmarEncerramento} disabled={!solucao.trim()}>Confirmar</Button>
+            <Button
+              onClick={confirmarEncerramento}
+              disabled={!solucao.trim() || (encerramento === "Cancelado" && !justificativa.trim())}
+            >
+              Confirmar
+            </Button>
           </DialogFooter>
         </DialogContent>
       </Dialog>

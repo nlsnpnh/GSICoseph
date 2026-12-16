@@ -20,6 +20,8 @@ const chamado = (over: Partial<Chamado> = {}): Chamado => ({
   aberto_em: AGORA, ultima_movimentacao: AGORA,
   prazo: "", resolvido_em: "", fechado_em: "", solucao: "",
   tags: [], cc: [],
+  origem: "Manual", justificativa: "", geral: false,
+  data_abertura_estimada: false, cliente_origem: "",
   ...over,
 });
 

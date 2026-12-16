@@ -5,9 +5,11 @@ import { zodResolver } from "@hookform/resolvers/zod";
 import { z } from "zod";
 import { ArrowLeft, Info } from "lucide-react";
 import { getErrorMessage } from "@/lib/utils";
+import { deDataHoraLocal, paraDataHoraLocal } from "@/lib/dates";
 import { PageHeader } from "@/components/PageHeader";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
+import { Checkbox } from "@/components/ui/checkbox";
 import { FioAcento } from "@/components/admin/FioAcento";
 import { SecaoFormulario as Section } from "@/components/admin/SecaoFormulario";
 import { Input } from "@/components/ui/input";
@@ -20,26 +22,35 @@ import { useAuth } from "@/contexts/AuthContext";
 import { useUnidades } from "@/data/unidades";
 import { useContratos } from "@/data/contratos";
 import { useServidores } from "@/data/servidores";
+import { useCategoriasAtivas } from "@/data/categorias";
 import {
-  CATEGORIAS, PRIORIDADES, SERVICOS, addChamado, calcPrazo,
-  contratosDaUnidade, empresaCurta,
+  ORIGENS, PRIORIDADES, ROTULO_GERAL, SERVICOS, addChamado, calcPrazo,
+  contratosParaChamado, empresaCurta, slaDaPrioridade,
 } from "@/data/chamados";
 import { fmtData } from "@/components/chamados/formatacao";
 import { toast } from "@/hooks/use-toast";
 
 const schema = z.object({
   numero: z.string().trim().max(40).optional().or(z.literal("")),
-  unidade_id: z.string().min(1, "Selecione a unidade predial"),
+  geral: z.boolean(),
+  unidade_id: z.string(),
   contrato_id: z.string().min(1, "Selecione o contrato"),
-  solicitante_id: z.string().min(1, "Selecione o solicitante"),
+  // Texto livre com sugestoes: o gestor da unidade nem sempre e servidor
+  // cadastrado nela, e o chamado precisa dizer quem pediu mesmo assim.
+  solicitante_nome: z.string().trim().min(3, "Informe o solicitante").max(160),
   servico: z.string().min(1, "Selecione o serviço"),
   categoria: z.string().min(1, "Selecione a categoria"),
   assunto: z.string().trim().min(3, "Descreva o assunto (mín. 3 caracteres)").max(200),
-  descricao: z.string().trim().min(10, "Detalhe a solicitação (mín. 10 caracteres)").max(4000),
+  // Opcional: em branco, o assunto vira a descricao.
+  descricao: z.string().trim().max(4000).optional().or(z.literal("")),
   prioridade: z.enum(PRIORIDADES),
+  origem: z.enum(ORIGENS),
+  aberto_em: z.string(),
   responsavel_nome: z.string().trim().max(160).optional().or(z.literal("")),
   tags: z.string().trim().max(200).optional().or(z.literal("")),
   cc: z.string().trim().max(400).optional().or(z.literal("")),
+}).refine((d) => d.geral || d.unidade_id, {
+  path: ["unidade_id"], message: "Selecione a unidade predial",
 });
 type FormData = z.infer<typeof schema>;
 
@@ -59,12 +70,14 @@ const separarLista = (v: string | undefined) =>
 
 export default function ChamadoNovoPage() {
   const navigate = useNavigate();
-  const { user, isOperador, unidadeId, podeEditar } = useAuth();
+  const { user, isAdmin, isGestor, isOperador, unidadeId, podeEditar } = useAuth();
+  const gestao = isAdmin || isGestor;
   const [salvando, setSalvando] = useState(false);
 
   const todasUnidades = useUnidades();
   const contratos = useContratos();
   const servidores = useServidores();
+  const categorias = useCategoriasAtivas();
 
   const unidades = isOperador && unidadeId
     ? todasUnidades.filter((u) => u.id === unidadeId)
@@ -74,21 +87,34 @@ export default function ChamadoNovoPage() {
     resolver: zodResolver(schema),
     defaultValues: {
       numero: "",
+      geral: false,
       // Operador só abre chamado na própria unidade: já vem preenchida.
       unidade_id: isOperador && unidadeId ? unidadeId : "",
-      contrato_id: "", solicitante_id: "", servico: "", categoria: "",
-      assunto: "", descricao: "", prioridade: "Média",
+      contrato_id: "", solicitante_nome: "", servico: "", categoria: "",
+      assunto: "", descricao: "", prioridade: "Média", origem: "Manual",
+      aberto_em: paraDataHoraLocal(),
       responsavel_nome: "", tags: "", cc: "",
     },
   });
 
+  const geral = form.watch("geral");
   const unidadeEscolhida = form.watch("unidade_id");
   const contratoEscolhido = form.watch("contrato_id");
+  const prioridade = form.watch("prioridade");
+  const abertoEm = form.watch("aberto_em");
+  const unidade = todasUnidades.find((u) => u.id === unidadeEscolhida) ?? null;
 
-  // O contrato depende da unidade: trocar de unidade invalida a escolha.
+  // Contrato vencido e o de mão de obra não aparecem; o resto depende da
+  // unidade (ou vale qualquer um, no chamado geral).
   const contratosDisponiveis = useMemo(
-    () => contratosDaUnidade(contratos, unidadeEscolhida),
-    [contratos, unidadeEscolhida],
+    () => contratosParaChamado(contratos, { unidadeId: unidadeEscolhida, geral }),
+    [contratos, unidadeEscolhida, geral],
+  );
+  const contratosVencidosDaUnidade = useMemo(
+    () => (unidadeEscolhida || geral)
+      && contratos.some((c) => c.recebe_chamados && (geral || c.unidade_ids.includes(unidadeEscolhida)))
+      && contratosDisponiveis.length === 0,
+    [contratos, contratosDisponiveis, unidadeEscolhida, geral],
   );
 
   useEffect(() => {
@@ -97,15 +123,40 @@ export default function ChamadoNovoPage() {
     }
   }, [contratosDisponiveis, contratoEscolhido, form]);
 
+  // Um único contrato possível já vem escolhido.
+  useEffect(() => {
+    if (!contratoEscolhido && contratosDisponiveis.length === 1) {
+      form.setValue("contrato_id", contratosDisponiveis[0].id, { shouldValidate: true });
+    }
+  }, [contratosDisponiveis, contratoEscolhido, form]);
+
   const contrato = contratosDisponiveis.find((c) => c.id === contratoEscolhido) ?? null;
 
-  // Solicitante é servidor lotado na unidade escolhida.
-  const solicitantes = useMemo(
-    () => servidores.filter((s) => s.unidade_id === unidadeEscolhida),
-    [servidores, unidadeEscolhida],
-  );
+  // Solicitante: o gestor da unidade (responsável cadastrado em Unidades
+  // Prediais) vem preenchido; as sugestões incluem o substituto e os
+  // servidores lotados nela, e qualquer outro nome pode ser digitado.
+  const sugestoesSolicitante = useMemo(() => {
+    const nomes = [
+      unidade?.responsavel_local,
+      unidade?.responsavel_substituto,
+      ...servidores.filter((s) => s.unidade_id === unidadeEscolhida).map((s) => s.nome),
+    ].filter((n): n is string => Boolean(n?.trim()));
+    return Array.from(new Set(nomes));
+  }, [unidade, servidores, unidadeEscolhida]);
 
-  const prazoPrevisto = contrato ? calcPrazo(new Date().toISOString(), contrato.sla_dias) : "";
+  useEffect(() => {
+    form.setValue("solicitante_nome", unidade?.responsavel_local ?? "", { shouldValidate: false });
+  }, [unidade, form]);
+
+  useEffect(() => {
+    if (geral) form.setValue("unidade_id", "");
+  }, [geral, form]);
+
+  const instanteAbertura = gestao ? deDataHoraLocal(abertoEm) : new Date().toISOString();
+  const prazoPrevisto = contrato && instanteAbertura
+    ? calcPrazo(instanteAbertura, slaDaPrioridade(contrato, prioridade))
+    : "";
+  const slaDias = slaDaPrioridade(contrato, prioridade);
 
   useEffect(() => { document.title = "Novo chamado | COSEPH TJRO"; }, []);
 
@@ -126,25 +177,31 @@ export default function ChamadoNovoPage() {
   const onSubmit = async (d: FormData) => {
     setSalvando(true);
     try {
-      const solicitante = servidores.find((s) => s.id === d.solicitante_id);
+      // Vincula ao servidor quando o nome digitado é de um servidor da unidade.
+      const servidor = servidores.find(
+        (s) => s.unidade_id === d.unidade_id && s.nome.trim().toLowerCase() === d.solicitante_nome.trim().toLowerCase(),
+      );
       const criado = await addChamado(
         {
           numero: d.numero,
-          unidade_id: d.unidade_id,
+          geral: d.geral,
+          unidade_id: d.geral ? "" : d.unidade_id,
           contrato_id: d.contrato_id,
-          solicitante_id: d.solicitante_id,
-          solicitante_nome: solicitante?.nome ?? "",
+          solicitante_id: servidor?.id ?? null,
+          solicitante_nome: d.solicitante_nome,
           responsavel_nome: d.responsavel_nome ?? "",
           servico: d.servico,
           categoria: d.categoria,
           assunto: d.assunto,
-          descricao: d.descricao,
+          descricao: d.descricao?.trim() || d.assunto,
           prioridade: d.prioridade,
           prazo: prazoPrevisto,
           tags: separarLista(d.tags),
           cc: separarLista(d.cc),
+          // Data e origem só para admin/gestor; o banco ignora para operador.
+          ...(gestao ? { aberto_em: instanteAbertura || undefined, origem: d.origem } : {}),
         },
-        { id: user?.id ?? null, nome: solicitante?.nome || user?.email || "Sistema" },
+        { id: user?.id ?? null, nome: d.solicitante_nome || user?.email || "Sistema" },
       );
       toast({ title: `Chamado ${criado.numero} aberto` });
       navigate(`/chamados/${criado.id}`);
@@ -156,6 +213,7 @@ export default function ChamadoNovoPage() {
   };
 
   const erros = form.formState.errors;
+  const alvoEscolhido = geral || Boolean(unidadeEscolhida);
 
   return (
     <div>
@@ -172,14 +230,26 @@ export default function ChamadoNovoPage() {
 
       <form onSubmit={form.handleSubmit(onSubmit)} className="max-w-4xl space-y-4">
         <Section title="Vínculo obrigatório">
+          {gestao && (
+            <label className="flex items-center gap-2 text-xs">
+              <Checkbox
+                checked={geral}
+                onCheckedChange={(v) => form.setValue("geral", v === true, { shouldValidate: true })}
+              />
+              {ROTULO_GERAL} — visível a todas as unidades; só administração e gestão movimentam
+            </label>
+          )}
+
           <div className="grid gap-4 sm:grid-cols-2">
             <Field label="Unidade predial *" error={erros.unidade_id?.message}>
               <Select
-                value={form.watch("unidade_id")}
+                value={geral ? "" : unidadeEscolhida}
                 onValueChange={(v) => form.setValue("unidade_id", v, { shouldValidate: true })}
-                disabled={isOperador && Boolean(unidadeId)}
+                disabled={geral || (isOperador && Boolean(unidadeId))}
               >
-                <SelectTrigger><SelectValue placeholder="Selecione a unidade" /></SelectTrigger>
+                <SelectTrigger>
+                  <SelectValue placeholder={geral ? ROTULO_GERAL : "Selecione a unidade"} />
+                </SelectTrigger>
                 <SelectContent>
                   {unidades.map((u) => (
                     <SelectItem key={u.id} value={u.id}>{u.nome}</SelectItem>
@@ -190,12 +260,12 @@ export default function ChamadoNovoPage() {
 
             <Field label="Contrato *" error={erros.contrato_id?.message}>
               <Select
-                value={form.watch("contrato_id")}
+                value={contratoEscolhido}
                 onValueChange={(v) => form.setValue("contrato_id", v, { shouldValidate: true })}
-                disabled={!unidadeEscolhida}
+                disabled={!alvoEscolhido}
               >
                 <SelectTrigger>
-                  <SelectValue placeholder={unidadeEscolhida ? "Selecione o contrato" : "Escolha a unidade primeiro"} />
+                  <SelectValue placeholder={alvoEscolhido ? "Selecione o contrato" : "Escolha a unidade primeiro"} />
                 </SelectTrigger>
                 <SelectContent>
                   {contratosDisponiveis.map((c) => (
@@ -205,9 +275,11 @@ export default function ChamadoNovoPage() {
                   ))}
                 </SelectContent>
               </Select>
-              {unidadeEscolhida && contratosDisponiveis.length === 0 && (
+              {alvoEscolhido && contratosDisponiveis.length === 0 && (
                 <p className="text-xs text-destructive">
-                  Nenhum contrato atende esta unidade. Cadastre o vínculo em Contratos.
+                  {contratosVencidosDaUnidade
+                    ? "Os contratos desta unidade estão vencidos. Atualize a vigência em Contratos."
+                    : "Nenhum contrato atende esta unidade. Cadastre o vínculo em Contratos."}
                 </p>
               )}
             </Field>
@@ -221,9 +293,9 @@ export default function ChamadoNovoPage() {
               <span><span className="text-muted-foreground">Empresa:</span> {contrato.empresa}</span>
               {contrato.fiscal && <span><span className="text-muted-foreground">Fiscal:</span> {contrato.fiscal}</span>}
               <span>
-                <span className="text-muted-foreground">Prazo de atendimento:</span>{" "}
-                {contrato.sla_dias
-                  ? `${contrato.sla_dias} dia(s) — vence em ${fmtData(prazoPrevisto)}`
+                <span className="text-muted-foreground">Prazo de atendimento ({prioridade}):</span>{" "}
+                {slaDias
+                  ? `${slaDias} dia(s) — vence em ${fmtData(prazoPrevisto)}`
                   : "não definido no contrato"}
               </span>
             </div>
@@ -232,31 +304,25 @@ export default function ChamadoNovoPage() {
 
         <Section title="Solicitação">
           <div className="grid gap-4 sm:grid-cols-2">
-            <Field label="Solicitante *" error={erros.solicitante_id?.message}>
-              <Select
-                value={form.watch("solicitante_id")}
-                onValueChange={(v) => form.setValue("solicitante_id", v, { shouldValidate: true })}
-                disabled={!unidadeEscolhida}
-              >
-                <SelectTrigger>
-                  <SelectValue placeholder={unidadeEscolhida ? "Selecione o servidor" : "Escolha a unidade primeiro"} />
-                </SelectTrigger>
-                <SelectContent>
-                  {solicitantes.map((s) => (
-                    <SelectItem key={s.id} value={s.id}>{s.nome} — {s.matricula}</SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
-              {unidadeEscolhida && solicitantes.length === 0 && (
-                <p className="text-xs text-destructive">
-                  Nenhum servidor lotado nesta unidade.
+            <Field label="Solicitante *" error={erros.solicitante_nome?.message}>
+              <Input
+                {...form.register("solicitante_nome")}
+                list="sugestoes-solicitante"
+                placeholder={alvoEscolhido ? "Gestor da unidade ou outro servidor" : "Escolha a unidade primeiro"}
+              />
+              <datalist id="sugestoes-solicitante">
+                {sugestoesSolicitante.map((n) => <option key={n} value={n} />)}
+              </datalist>
+              {unidade?.responsavel_local && (
+                <p className="text-[11px] text-muted-foreground">
+                  Gestor da unidade: {unidade.responsavel_local}. Pode trocar.
                 </p>
               )}
             </Field>
 
             <Field label="Prioridade">
               <Select
-                value={form.watch("prioridade")}
+                value={prioridade}
                 onValueChange={(v) => form.setValue("prioridade", v as FormData["prioridade"])}
               >
                 <SelectTrigger><SelectValue /></SelectTrigger>
@@ -285,7 +351,7 @@ export default function ChamadoNovoPage() {
               >
                 <SelectTrigger><SelectValue placeholder="Selecione a categoria" /></SelectTrigger>
                 <SelectContent>
-                  {CATEGORIAS.map((c) => <SelectItem key={c} value={c}>{c}</SelectItem>)}
+                  {categorias.map((c) => <SelectItem key={c.id} value={c.nome}>{c.nome}</SelectItem>)}
                 </SelectContent>
               </Select>
             </Field>
@@ -295,18 +361,36 @@ export default function ChamadoNovoPage() {
             <Input {...form.register("assunto")} placeholder="Ex.: Porta da subestação não trava" />
           </Field>
 
-          <Field label="Descrição / mensagem *" error={erros.descricao?.message}>
+          <Field label="Descrição / mensagem" error={erros.descricao?.message}>
             <Textarea
               {...form.register("descricao")} rows={6}
-              placeholder="Descreva a ocorrência com o detalhe que o prestador precisa para atender."
+              placeholder="Descreva a ocorrência com o detalhe que o prestador precisa para atender. Em branco, vale o assunto."
             />
           </Field>
         </Section>
 
         <Section title="Complementos">
           <div className="grid gap-4 sm:grid-cols-2">
+            {gestao && (
+              <>
+                <Field label="Data e hora de abertura">
+                  <Input type="datetime-local" {...form.register("aberto_em")} />
+                </Field>
+                <Field label="Origem">
+                  <Select
+                    value={form.watch("origem")}
+                    onValueChange={(v) => form.setValue("origem", v as FormData["origem"])}
+                  >
+                    <SelectTrigger><SelectValue /></SelectTrigger>
+                    <SelectContent>
+                      {ORIGENS.map((o) => <SelectItem key={o} value={o}>{o}</SelectItem>)}
+                    </SelectContent>
+                  </Select>
+                </Field>
+              </>
+            )}
             <Field label="Responsável / prestador" error={erros.responsavel_nome?.message}>
-              <Input {...form.register("responsavel_nome")} placeholder="Preenchido no encaminhamento, se ainda não definido" />
+              <Input {...form.register("responsavel_nome")} placeholder="Técnico do prestador, se já definido" />
             </Field>
             <Field label="Número do chamado" error={erros.numero?.message}>
               <Input {...form.register("numero")} placeholder="Em branco: gerado pelo sistema" />
@@ -318,6 +402,9 @@ export default function ChamadoNovoPage() {
               <Input {...form.register("cc")} placeholder="E-mails separados por vírgula" />
             </Field>
           </div>
+          <p className="text-xs text-muted-foreground">
+            Fotos e PDF do defeito são anexados na tela do chamado, logo depois de abri-lo.
+          </p>
         </Section>
 
         <div className="flex justify-end gap-2">

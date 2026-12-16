@@ -9,7 +9,7 @@ import { useEquipamentosCatalogo, useUnidadeEquipamentos } from "@/data/equipame
 import { useServidores } from "@/data/servidores";
 import { useTerceirizados } from "@/data/terceirizados";
 import { useContratos } from "@/data/contratos";
-import { useChamados, isPendente } from "@/data/chamados";
+import { useChamados, isPendente, ROTULO_GERAL } from "@/data/chamados";
 import { addDiasISO, diffDiasISO, hojeISO } from "@/lib/dates";
 
 export type Row = Record<string, unknown>;
@@ -377,7 +377,7 @@ export function useConsultas(): QueryDef[] {
         .filter((c) => c.prazo && isPendente(c.status) && c.prazo < hoje)
         .map((c) => {
           const u = uMap.get(c.unidade_id);
-          return { numero: c.numero, assunto: c.assunto, unidade: u?.nome ?? "—", prazo: fmtDate(c.prazo), atraso: Math.abs(diffDiasISO(hoje, c.prazo)), prioridade: c.prioridade };
+          return { numero: c.numero, assunto: c.assunto, unidade: c.geral ? ROTULO_GERAL : u?.nome ?? "—", prazo: fmtDate(c.prazo), atraso: Math.abs(diffDiasISO(hoje, c.prazo)), prioridade: c.prioridade };
         })
         .sort((a, b) => (b.atraso as number) - (a.atraso as number)),
     },
@@ -400,7 +400,11 @@ export function useConsultas(): QueryDef[] {
           .filter((c) => isPendente(c.status))
           .forEach((c) => {
             const u = uMap.get(c.unidade_id);
-            const cur = map.get(c.unidade_id) ?? { unidade: u?.nome ?? "—", comarca: u?.comarca_nome ?? "—", abertos: 0, urgentes: 0 };
+            const cur = map.get(c.unidade_id) ?? {
+              unidade: c.geral ? ROTULO_GERAL : u?.nome ?? "—",
+              comarca: c.geral ? "Todas" : u?.comarca_nome ?? "—",
+              abertos: 0, urgentes: 0,
+            };
             cur.abertos++;
             if (c.prioridade === "Urgente") cur.urgentes++;
             map.set(c.unidade_id, cur);

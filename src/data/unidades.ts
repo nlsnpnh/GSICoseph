@@ -25,6 +25,8 @@ export type UnidadePredial = {
   controle_acesso: IndicadorSeguranca;
   vigilancia_eletronica: IndicadorSeguranca;
   observacoes: string;
+  /** Nomes da unidade em outros sistemas (ex.: cliente na V2/Movidesk). */
+  apelidos: string[];
   lat?: number | null;
   lng?: number | null;
 };
@@ -45,6 +47,7 @@ const mapRow = (r: any): UnidadePredial => ({
   controle_acesso: r.controle_acesso ?? null,
   vigilancia_eletronica: r.vigilancia_eletronica ?? null,
   observacoes: r.observacoes ?? "",
+  apelidos: Array.isArray(r.apelidos) ? r.apelidos : [],
   lat: r.lat ?? null,
   lng: r.lng ?? null,
 });

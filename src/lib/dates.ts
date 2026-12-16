@@ -65,6 +65,32 @@ export function formatarDataHora(instanteISO: string | null | undefined): string
   return fmtDataHora.format(d).replace(", ", " ");
 }
 
+// Campo <input type="datetime-local"> mostra e devolve "YYYY-MM-DDTHH:mm"
+// sem fuso. Os dois conversores abaixo fixam esse valor em Rondonia — sem
+// eles, o navegador de quem estivesse em Brasilia gravaria uma hora a mais.
+const fmtHora = new Intl.DateTimeFormat("en-GB", {
+  timeZone: TZ_RONDONIA,
+  hour: "2-digit",
+  minute: "2-digit",
+  hourCycle: "h23",
+});
+
+/** Instante -> "YYYY-MM-DDTHH:mm" em Rondonia, para datetime-local. */
+export function paraDataHoraLocal(instante: Date | string = new Date()): string {
+  const d = typeof instante === "string" ? new Date(instante) : instante;
+  if (Number.isNaN(d.getTime())) return "";
+  return `${toISODate(d)}T${fmtHora.format(d)}`;
+}
+
+/**
+ * "YYYY-MM-DDTHH:mm" lido como hora de Rondonia -> instante ISO. Rondonia
+ * nao tem horario de verao, entao o deslocamento e sempre -04:00.
+ */
+export function deDataHoraLocal(valor: string): string {
+  if (!/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/.test(valor)) return "";
+  return `${valor}:00-04:00`;
+}
+
 /** Ancora YYYY-MM-DD em UTC: aritmetica de dias sem desvio de fuso. */
 function parseISO(iso: string): Date {
   return new Date(`${iso}T00:00:00Z`);

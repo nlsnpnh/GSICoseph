@@ -31,6 +31,10 @@ export type Contrato = {
   // Prazo de atendimento em dias, usado para calcular o vencimento dos
   // chamados. `sla` acima e a clausula contratual em texto corrido.
   sla_dias: number | null;
+  /** Prazo em dias por prioridade ({ "Urgente": 1 }); ausente cai em sla_dias. */
+  sla_dias_prioridade: Partial<Record<string, number>>;
+  /** false no contrato de mao de obra: nao aparece ao abrir chamado. */
+  recebe_chamados: boolean;
   aditivos: Aditivo[];
   apostilamentos: Apostilamento[];
   observacoes: string;
@@ -52,6 +56,9 @@ const mapRow = (r: any): Contrato => ({
   gestor: r.gestor ?? "",
   sla: r.sla ?? "",
   sla_dias: r.sla_dias ?? null,
+  sla_dias_prioridade:
+    r.sla_dias_prioridade && typeof r.sla_dias_prioridade === "object" ? r.sla_dias_prioridade : {},
+  recebe_chamados: r.recebe_chamados ?? true,
   aditivos: Array.isArray(r.aditivos) ? r.aditivos : [],
   apostilamentos: Array.isArray(r.apostilamentos) ? r.apostilamentos : [],
   observacoes: r.observacoes ?? "",
@@ -76,6 +83,10 @@ const toPayload = (d: Omit<Contrato, "id">) => ({
   data_inicio: d.data_inicio || null,
   data_fim: d.data_fim || null,
   sla_dias: d.sla_dias || null,
+  // Prazo zerado ou vazio sai do objeto: "sem prazo proprio", nao "0 dia".
+  sla_dias_prioridade: Object.fromEntries(
+    Object.entries(d.sla_dias_prioridade ?? {}).filter(([, v]) => typeof v === "number" && v > 0),
+  ),
   aditivos: d.aditivos as any,
   apostilamentos: d.apostilamentos as any,
 });

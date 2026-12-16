@@ -48,6 +48,8 @@ const schema = z.object({
   controle_acesso: z.boolean().nullable(),
   vigilancia_eletronica: z.boolean().nullable(),
   observacoes: z.string().max(2000).optional().or(z.literal("")),
+  // Um nome por linha: cada sistema escreve a unidade de um jeito.
+  apelidos: z.string().max(2000).optional().or(z.literal("")),
   lat: z.preprocess(
     (v) => {
       if (v === "" || v === null || v === undefined) return undefined;
@@ -72,7 +74,7 @@ const defaults: FormData = {
   responsavel_local: "", responsavel_substituto: "",
   // Unidade nova nasce sem resposta: quem cadastra precisa afirmar, nao herdar um "nao".
   possui_derso: null, controle_acesso: null, vigilancia_eletronica: null,
-  observacoes: "", lat: undefined, lng: undefined,
+  observacoes: "", apelidos: "", lat: undefined, lng: undefined,
 };
 
 export default function UnidadesPage() {
@@ -128,6 +130,7 @@ export default function UnidadesPage() {
       controle_acesso: u.controle_acesso,
       vigilancia_eletronica: u.vigilancia_eletronica,
       observacoes: u.observacoes,
+      apelidos: u.apelidos.join("\n"),
       lat: u.lat ?? undefined,
       lng: u.lng ?? undefined,
     });
@@ -146,6 +149,7 @@ export default function UnidadesPage() {
       controle_acesso: data.controle_acesso,
       vigilancia_eletronica: data.vigilancia_eletronica,
       observacoes: data.observacoes ?? "",
+      apelidos: (data.apelidos ?? "").split("\n").map((s) => s.trim()).filter(Boolean),
       lat: data.lat ?? null,
       lng: data.lng ?? null,
     };
@@ -313,6 +317,13 @@ export default function UnidadesPage() {
 
             <Field label="Observações">
               <Textarea rows={3} {...form.register("observacoes")} placeholder="Informações complementares..." />
+            </Field>
+
+            <Field label="Nomes em outros sistemas">
+              <Textarea
+                rows={2} {...form.register("apelidos")}
+                placeholder="Um por linha. Ex.: o nome do cliente na V2/Movidesk — usado para reconhecer a unidade na importação de chamados."
+              />
             </Field>
 
             <DialogFooter className="gap-2 sm:justify-between">

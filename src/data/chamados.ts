@@ -3,7 +3,7 @@ import { addDiasISO, diffDiasISO, hojeISO, toISODate } from "@/lib/dates";
 import { supabase } from "@/integrations/supabase/client";
 import type { Tables, TablesInsert, TablesUpdate } from "@/integrations/supabase/types";
 import { queryClient } from "@/lib/queryClient";
-import type { Contrato } from "./contratos";
+import { statusFromVigencia, type Contrato } from "./contratos";
 import type { TipoEvento } from "./chamadoEventos";
 
 // =====================================================================
@@ -62,28 +62,17 @@ export const SERVICOS = [
   "Suporte técnico",
 ] as const;
 
-export const CATEGORIAS = [
-  "Alarme",
-  "Botão de Pânico",
-  "Catraca",
-  "Câmera",
-  "Computador Cadastramento",
-  "Computador Monitoramento",
-  "Controle de Acesso",
-  "Corneta",
-  "Portão",
-  "Preventiva",
-  "Reconhecimento Facial",
-  "Rede",
-  "RFID",
-  "Sirene",
-  "Videowall",
-  "Vídeo Porteiro",
-  "Outros",
-] as const;
+// Categorias sao cadastro (public.chamado_categorias), mantidas pelo admin
+// em Configuracoes: ver src/data/categorias.ts.
 
 export const PRIORIDADES = ["Baixa", "Média", "Alta", "Urgente"] as const;
 export type Prioridade = (typeof PRIORIDADES)[number];
+
+export const ORIGENS = ["Manual", "V2/Movidesk"] as const;
+export type Origem = (typeof ORIGENS)[number];
+
+/** Rotulo do chamado que vale para todas as unidades (sem unidade_id). */
+export const ROTULO_GERAL = "TJRO – Geral (todas as unidades)";
 
 // ── Modelo ───────────────────────────────────────────────────────────
 export type Chamado = {
@@ -108,6 +97,12 @@ export type Chamado = {
   solucao: string;
   tags: string[];
   cc: string[];
+  origem: Origem;
+  justificativa: string;
+  geral: boolean;
+  /** Abertura deduzida da ultima acao (importacao sem data de abertura). */
+  data_abertura_estimada: boolean;
+  cliente_origem: string;
 };
 
 // ── Prazo e vencimento ───────────────────────────────────────────────
@@ -119,6 +114,19 @@ export type Chamado = {
 export function calcPrazo(abertoEm: string, slaDias: number | null): string {
   if (!abertoEm || !slaDias || slaDias <= 0) return "";
   return addDiasISO(toISODate(new Date(abertoEm)), slaDias);
+}
+
+/**
+ * Prazo de atendimento do contrato para a prioridade: o especifico da
+ * prioridade, se o contrato tiver, senao o prazo geral (sla_dias).
+ */
+export function slaDaPrioridade(
+  contrato: Pick<Contrato, "sla_dias" | "sla_dias_prioridade"> | null | undefined,
+  prioridade: Prioridade,
+): number | null {
+  if (!contrato) return null;
+  const especifico = contrato.sla_dias_prioridade?.[prioridade];
+  return especifico && especifico > 0 ? especifico : contrato.sla_dias;
 }
 
 export type VencimentoTone = "adequate" | "partial" | "critical" | "muted";
@@ -155,8 +163,11 @@ export function calcVencimento(c: Pick<Chamado, "prazo" | "status" | "resolvido_
 export const isVencido = (c: Chamado) => calcVencimento(c).vencido && isPendente(c.status);
 
 /** Dias corridos entre abertura e resolucao; null enquanto nao resolvido. */
-export function tempoAtendimentoDias(c: Pick<Chamado, "aberto_em" | "resolvido_em">): number | null {
-  if (!c.aberto_em || !c.resolvido_em) return null;
+export function tempoAtendimentoDias(
+  c: Pick<Chamado, "aberto_em" | "resolvido_em"> & { data_abertura_estimada?: boolean },
+): number | null {
+  // Abertura estimada nao mede atendimento: daria 0 dia para todo importado.
+  if (!c.aberto_em || !c.resolvido_em || c.data_abertura_estimada) return null;
   const dias = diffDiasISO(toISODate(new Date(c.aberto_em)), toISODate(new Date(c.resolvido_em)));
   return dias < 0 ? 0 : dias;
 }
@@ -174,6 +185,19 @@ export function contratosDaUnidade(contratos: Contrato[], unidadeId: string): Co
   return contratos.filter((c) => c.unidade_ids.includes(unidadeId));
 }
 
+/**
+ * Contratos oferecidos ao abrir chamado: os que recebem chamado (o de mao de
+ * obra nao) e nao estao vencidos. Chamado geral aceita qualquer um deles; o
+ * de unidade, so os que atendem a unidade.
+ */
+export function contratosParaChamado(
+  contratos: Contrato[],
+  alvo: { unidadeId: string; geral: boolean },
+): Contrato[] {
+  const base = alvo.geral ? contratos : contratosDaUnidade(contratos, alvo.unidadeId);
+  return base.filter((c) => c.recebe_chamados && statusFromVigencia(c.data_fim) !== "Vencido");
+}
+
 /** "V2 INTEGRADORA DE SOLUÇÕES..." -> "V2 INTEGRADORA" (item 10 do modulo). */
 export function empresaCurta(empresa: string): string {
   return empresa.trim().split(/\s+/).slice(0, 2).join(" ");
@@ -182,7 +206,17 @@ export function empresaCurta(empresa: string): string {
 // ── Acesso a dados ───────────────────────────────────────────────────
 const KEY = ["chamados"];
 
-const mapRow = (r: Tables<"chamados">): Chamado => ({
+// Colunas da migration 20261216120000. Saem daqui quando o types.ts for
+// regenerado com elas.
+type LinhaChamado = Tables<"chamados"> & {
+  origem?: string | null;
+  justificativa?: string | null;
+  geral?: boolean | null;
+  data_abertura_estimada?: boolean | null;
+  cliente_origem?: string | null;
+};
+
+const mapRow = (r: LinhaChamado): Chamado => ({
   id: r.id,
   numero: r.numero ?? "",
   unidade_id: r.unidade_id ?? "",
@@ -204,6 +238,11 @@ const mapRow = (r: Tables<"chamados">): Chamado => ({
   solucao: r.solucao ?? "",
   tags: r.tags ?? [],
   cc: r.cc ?? [],
+  origem: (r.origem ?? "Manual") as Origem,
+  justificativa: r.justificativa ?? "",
+  geral: r.geral ?? false,
+  data_abertura_estimada: r.data_abertura_estimada ?? false,
+  cliente_origem: r.cliente_origem ?? "",
 });
 
 export function useChamados(): Chamado[] {
@@ -242,7 +281,12 @@ const invalidate = (id?: string) => {
 // ── Escrita ──────────────────────────────────────────────────────────
 export type ChamadoInput = {
   numero?: string;               // vazio = sequencia do banco
-  unidade_id: string;
+  unidade_id: string;            // "" quando geral
+  geral?: boolean;
+  /** Instante ISO. So admin/gestor informam; para operador o banco usa now(). */
+  aberto_em?: string;
+  origem?: Origem;
+  data_abertura_estimada?: boolean;
   contrato_id: string;
   solicitante_id: string | null;
   solicitante_nome: string;
@@ -279,8 +323,10 @@ async function registrarEvento(
 }
 
 export async function addChamado(d: ChamadoInput, autor: Autor): Promise<Chamado> {
-  const payload: TablesInsert<"chamados"> = {
-    unidade_id: d.unidade_id,
+  const payload: TablesInsert<"chamados"> & Record<string, unknown> = {
+    unidade_id: d.geral ? null : d.unidade_id,
+    geral: Boolean(d.geral),
+    origem: d.origem ?? "Manual",
     contrato_id: d.contrato_id,
     solicitante_id: d.solicitante_id,
     solicitante_nome: d.solicitante_nome || null,
@@ -296,11 +342,16 @@ export async function addChamado(d: ChamadoInput, autor: Autor): Promise<Chamado
     status: "Novo",
     criado_por: autor.id,
   };
+  if (d.aberto_em) payload.aberto_em = d.aberto_em;
   // Numero informado a mao existe para receber chamado que nasceu em outro
   // sistema; em branco, o banco usa a sequencia.
   if (d.numero?.trim()) payload.numero = d.numero.trim();
 
-  const { data, error } = await supabase.from("chamados").insert(payload).select("*").single();
+  const { data, error } = await supabase
+    .from("chamados")
+    .insert(payload as TablesInsert<"chamados">)
+    .select("*")
+    .single();
   if (error) throw error;
 
   const criado = mapRow(data);
@@ -313,7 +364,7 @@ export async function addChamado(d: ChamadoInput, autor: Autor): Promise<Chamado
 }
 
 export async function updateChamado(id: string, d: Partial<ChamadoInput>) {
-  const { error } = await supabase.from("chamados").update(d).eq("id", id);
+  const { error } = await supabase.from("chamados").update(d as TablesUpdate<"chamados">).eq("id", id);
   if (error) throw error;
   invalidate(id);
 }
@@ -356,7 +407,11 @@ export async function encerrarChamado(
     throw new Error(`Transição inválida: ${chamado.status} → ${d.status}.`);
   }
   const agora = new Date().toISOString();
-  const patch: TablesUpdate<"chamados"> = { status: d.status, solucao: d.solucao };
+  const patch: TablesUpdate<"chamados"> & { justificativa?: string | null } = {
+    status: d.status,
+    solucao: d.solucao,
+    justificativa: d.justificativa || null,
+  };
   if (d.status === "Resolvido") patch.resolvido_em = agora;
   if (d.status === "Fechado") {
     patch.fechado_em = agora;
@@ -365,7 +420,10 @@ export async function encerrarChamado(
     if (!chamado.resolvido_em) patch.resolvido_em = agora;
   }
 
-  const { error } = await supabase.from("chamados").update(patch).eq("id", chamado.id);
+  const { error } = await supabase
+    .from("chamados")
+    .update(patch as TablesUpdate<"chamados">)
+    .eq("id", chamado.id);
   if (error) throw error;
 
   const tipo = d.status === "Fechado" ? "Fechamento" : "Conclusão";
@@ -389,6 +447,39 @@ export async function reabrirChamado(chamado: Chamado, justificativa: string, au
     novo: "Aberto",
   });
   invalidate(chamado.id);
+}
+
+// ── Importacao em lote ───────────────────────────────────────────────
+export type ResultadoImportacao = {
+  criados: number;
+  atualizados: number;
+  ignorados: number;
+  erros: number;
+};
+
+/**
+ * Grava as linhas ja validadas pela previa numa transacao so, pela funcao
+ * `importar_chamados` do banco (so admin). `erros` e quantas linhas a previa
+ * recusou: vai para o registro do lote e para a auditoria.
+ */
+export async function importarChamados(
+  arquivo: string,
+  contratoId: string,
+  linhas: object[],
+  erros: number,
+): Promise<ResultadoImportacao> {
+  // A funcao e da migration 20261216120000 e ainda nao esta no types.ts.
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  const { data, error } = await supabase.rpc("importar_chamados" as any, {
+    p_arquivo: arquivo,
+    p_contrato_id: contratoId,
+    p_linhas: linhas,
+    p_erros: erros,
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  } as any);
+  if (error) throw error;
+  invalidate();
+  return (data as unknown as ResultadoImportacao | null) ?? { criados: 0, atualizados: 0, ignorados: 0, erros };
 }
 
 export async function removeChamado(id: string) {

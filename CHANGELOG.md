@@ -5,6 +5,55 @@ Versionamento semântico: `MAIOR.MENOR.CORREÇÃO`.
 
 ---
 
+## [1.4.0] — 2026-12-16
+
+Central de Chamados pronta para receber os chamados da V2 Integradora
+(Movidesk) e importar o histórico de outubro e novembro de 2026.
+
+> **Requer a migration `20261216120000_chamados_v2_importacao.sql`**, aplicada
+> pelo SQL Editor (transação única). Até lá, a lista de categorias vem vazia e
+> a importação não grava. Depois dela, regenerar `types.ts` e remover os
+> `any` marcados em `data/categorias.ts` e `data/chamados.ts`.
+
+### Adicionado
+
+- **Importar chamados (CSV)**, só admin, em `/chamados`: prévia com as linhas
+  OK e as com erro (unidade, categoria ou contrato não encontrados) antes de
+  gravar; reimportar atualiza em vez de duplicar; cada lote vai para a
+  Auditoria com autor, data, linhas e erros.
+- **Categorias como cadastro**, com tela em Configurações para incluir,
+  renomear e desativar. Novas: Servidor, Software, PABX e Acessórios, Raio X,
+  Porta giratória / Pórtico detector.
+- **Chamado geral** ("TJRO – Geral (todas as unidades)"): todos leem, só
+  administração e gestão movimentam — regra também no banco.
+- Campos do chamado: **origem** (Manual ou V2/Movidesk), **justificativa**
+  (obrigatória ao cancelar), **data de abertura** editável por admin/gestor e
+  marca de **abertura estimada**.
+- **Solicitante** preenchido com o gestor da unidade (responsável em Unidades
+  Prediais), com sugestões do substituto e dos servidores e texto livre.
+- **Unidades**: campo "Nomes em outros sistemas" (apelidos), já preenchido com
+  o nome de cada unidade na V2.
+- **Contratos**: "Recebe chamados" e prazo por prioridade.
+- Painel: chamados por técnico do prestador e aviso de **unidade sem
+  operador**. Relatórios: por técnico, tempo médio por categoria e por
+  unidade, cumprimento do prazo por prioridade, filtro e coluna de origem.
+
+### Alterado
+
+- "Novo chamado" não oferece contrato vencido nem o de mão de obra.
+- Número do chamado passa a ser único **por contrato**.
+- Descrição deixou de ser obrigatória: em branco, vale o assunto.
+- Operador vê o filtro de unidade travado na dele (mais os chamados gerais).
+- Anexo aceita foto e PDF; no chamado geral, só a gestão anexa.
+
+### Corrigido (cadastro)
+
+- CEP de Ariquemes (76870-000) e de Jaru (76890-000); "Oliveria" → "Oliveira"
+  em Santa Luzia; "NIlson" → "Nilson"; traço padronizado em "–" nos nomes das
+  unidades; "Guajará-Mirim" com hífen.
+
+---
+
 ## [1.3.0] — 2026-09-14
 
 Trilha de auditoria: toda inclusão, alteração e exclusão feita no sistema passa

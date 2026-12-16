@@ -1,5 +1,7 @@
 import { describe, expect, it } from "vitest";
-import { podeEditar, podeExcluir, type PerfilAcesso, type Recurso } from "./permissoes";
+import {
+  podeEditar, podeExcluir, podeMovimentarChamado, type PerfilAcesso, type Recurso,
+} from "./permissoes";
 
 const admin: PerfilAcesso = { isAdmin: true, isGestor: false, isOperador: false, unidadeId: null };
 const gestor: PerfilAcesso = { isAdmin: false, isGestor: true, isOperador: false, unidadeId: null };
@@ -111,5 +113,24 @@ describe("invariante", () => {
         }
       }
     }
+  });
+});
+
+describe("podeMovimentarChamado", () => {
+  const geral = { geral: true, unidade_id: null };
+  const daU1 = { geral: false, unidade_id: "u1" };
+  const daU2 = { geral: false, unidade_id: "u2" };
+
+  it("chamado geral: so admin e gestor movimentam", () => {
+    expect(podeMovimentarChamado(admin, geral)).toBe(true);
+    expect(podeMovimentarChamado(gestor, geral)).toBe(true);
+    // Sem este caso, a unidade vazia do geral passaria como "acao sem linha".
+    expect(podeMovimentarChamado(operador, geral)).toBe(false);
+  });
+
+  it("chamado de unidade: operador so na propria", () => {
+    expect(podeMovimentarChamado(operador, daU1)).toBe(true);
+    expect(podeMovimentarChamado(operador, daU2)).toBe(false);
+    expect(podeMovimentarChamado(semPapel, daU1)).toBe(false);
   });
 });

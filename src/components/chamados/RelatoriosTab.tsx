@@ -15,9 +15,12 @@ import { BarHorizontal, ChartCard, Donut, Empty, Kpi } from "@/components/relato
 import { CHART, TYPO } from "@/lib/design-tokens";
 import { formatarDataHora, toISODate } from "@/lib/dates";
 import {
-  STATUS_CHAMADO, calcVencimento, diasSemMovimentacao,
+  PRIORIDADES, STATUS_CHAMADO, calcVencimento, diasSemMovimentacao,
   isPendente, tempoAtendimentoDias, type Chamado,
 } from "@/data/chamados";
+import {
+  Table, TableBody, TableCell, TableHead, TableHeader, TableRow,
+} from "@/components/ui/table";
 import type { Contrato } from "@/data/contratos";
 import type { UnidadePredial } from "@/data/unidades";
 import { exportExcelMulti, exportPdfTable, type Column } from "@/lib/exporters";
@@ -55,6 +58,24 @@ function Secundario({ rotulo, valor, alerta }: { rotulo: string; valor: number; 
       </CardContent>
     </Card>
   );
+}
+
+/** Media de dias entre abertura e resolucao, por grupo. Estimadas ficam de fora. */
+function tempoMedioPor(chamados: Chamado[], chave: (c: Chamado) => string) {
+  const mapa = new Map<string, number[]>();
+  chamados.forEach((c) => {
+    const t = tempoAtendimentoDias(c);
+    if (t == null) return;
+    const k = chave(c);
+    mapa.set(k, [...(mapa.get(k) ?? []), t]);
+  });
+  return Array.from(mapa.entries())
+    .map(([nome, ts]) => ({
+      nome,
+      chamados: ts.length,
+      media: Math.round((ts.reduce((a, b) => a + b, 0) / ts.length) * 10) / 10,
+    }))
+    .sort((a, b) => b.media - a.media);
 }
 
 export function RelatoriosTab({
@@ -102,6 +123,34 @@ export function RelatoriosTab({
     () => contar(chamados, (c) => c.categoria || "Sem categoria"),
     [chamados],
   );
+
+  const porTecnico = useMemo(
+    () => contar(chamados, (c) => c.responsavel_nome || "Não definido"),
+    [chamados],
+  );
+
+  const tempoPorCategoria = useMemo(() => tempoMedioPor(chamados, (c) => c.categoria), [chamados]);
+  const tempoPorUnidade = useMemo(
+    () => tempoMedioPor(chamados, (c) => nomeUnidade(c.unidade_id)),
+    [chamados, nomeUnidade],
+  );
+
+  // Cumprimento do prazo por prioridade. Sem prazo = contrato sem SLA para a
+  // prioridade, ou abertura estimada (nao ha como medir).
+  const slaPorPrioridade = useMemo(() => PRIORIDADES.map((p) => {
+    const doGrupo = chamados.filter((c) => c.prioridade === p && c.status !== "Cancelado");
+    const comPrazo = doGrupo.filter((c) => c.prazo && !c.data_abertura_estimada);
+    const fora = comPrazo.filter((c) => calcVencimento(c).vencido).length;
+    return {
+      prioridade: p,
+      total: doGrupo.length,
+      noPrazo: comPrazo.length - fora,
+      fora,
+      semPrazo: doGrupo.length - comPrazo.length,
+    };
+  }).filter((l) => l.total > 0), [chamados]);
+
+  const estimadas = chamados.filter((c) => c.data_abertura_estimada).length;
 
   const porMes = useMemo(() => {
     const mapa = new Map<string, { abertos: number; resolvidos: number }>();
@@ -164,6 +213,9 @@ export function RelatoriosTab({
     "Status": c.status,
     "Resolvido em": formatarDataHora(c.resolvido_em),
     "Fechado em": formatarDataHora(c.fechado_em),
+    "Origem": c.origem,
+    "Abertura estimada": c.data_abertura_estimada ? "Sim" : "Não",
+    "Justificativa": c.justificativa,
   }));
 
   const colunasPdf: Column[] = [
@@ -185,6 +237,14 @@ export function RelatoriosTab({
         { name: "Por status", rows: porStatus.map((d) => ({ Status: d.name, Chamados: d.value })) },
         { name: "Por unidade", rows: porUnidade.map((d) => ({ Unidade: d.name, Chamados: d.value })) },
         { name: "Por categoria", rows: porCategoria.map((d) => ({ Categoria: d.name, Chamados: d.value })) },
+        { name: "Por técnico", rows: porTecnico.map((d) => ({ "Técnico": d.name, Chamados: d.value })) },
+        {
+          name: "Prazo por prioridade",
+          rows: slaPorPrioridade.map((l) => ({
+            Prioridade: l.prioridade, Chamados: l.total, "No prazo": l.noPrazo,
+            "Fora do prazo": l.fora, "Sem prazo": l.semPrazo,
+          })),
+        },
       ], "chamados");
       toast({ title: "Planilha gerada" });
     } catch (e) {
@@ -258,6 +318,7 @@ export function RelatoriosTab({
               </span>
               <span className="text-[11px] text-muted-foreground">
                 dias, sobre {tempos.length} chamado(s) resolvido(s)
+                {estimadas > 0 && ` — ${estimadas} com abertura estimada fora da conta`}
               </span>
             </CardContent>
           </Card>
@@ -273,6 +334,10 @@ export function RelatoriosTab({
 
             <ChartCard title="Chamados por unidade predial">
               <BarHorizontal data={porUnidade} />
+            </ChartCard>
+
+            <ChartCard title="Chamados por técnico do prestador">
+              <BarHorizontal data={porTecnico} />
             </ChartCard>
 
             {/* Abertos e resolvidos no mesmo eixo: dois gráficos separados do
@@ -292,6 +357,65 @@ export function RelatoriosTab({
                 </ResponsiveContainer>
               )}
             </ChartCard>
+          </div>
+
+          <div className="grid gap-3 lg:grid-cols-3">
+            {[
+              { titulo: "Prazo (SLA) por prioridade", conteudo: (
+                <Table>
+                  <TableHeader>
+                    <TableRow>
+                      <TableHead>Prioridade</TableHead>
+                      <TableHead className="text-right">No prazo</TableHead>
+                      <TableHead className="text-right">Fora</TableHead>
+                      <TableHead className="text-right">Sem prazo</TableHead>
+                    </TableRow>
+                  </TableHeader>
+                  <TableBody>
+                    {slaPorPrioridade.map((l) => (
+                      <TableRow key={l.prioridade}>
+                        <TableCell className={TYPO.cell}>{l.prioridade}</TableCell>
+                        <TableCell className={`${TYPO.num} text-right`}>{l.noPrazo}</TableCell>
+                        <TableCell className={`${TYPO.num} text-right ${l.fora > 0 ? "font-medium text-critical" : ""}`}>{l.fora}</TableCell>
+                        <TableCell className={`${TYPO.num} text-right text-muted-foreground`}>{l.semPrazo}</TableCell>
+                      </TableRow>
+                    ))}
+                  </TableBody>
+                </Table>
+              ) },
+              { titulo: "Tempo médio por categoria (dias)", dados: tempoPorCategoria },
+              { titulo: "Tempo médio por unidade (dias)", dados: tempoPorUnidade },
+            ].map((b) => (
+              <Card key={b.titulo} className="overflow-hidden border-border/80 shadow-sm">
+                <FioAcento />
+                <CardHeader className="border-b border-border bg-muted/30 px-3 py-2">
+                  <CardTitle className="text-[11px] font-medium uppercase tracking-[0.14em] text-foreground/70">
+                    {b.titulo}
+                  </CardTitle>
+                </CardHeader>
+                <CardContent className="max-h-72 overflow-auto p-0">
+                  {"conteudo" in b ? b.conteudo : b.dados.length === 0 ? (
+                    <p className="px-3 py-6 text-[12px] text-muted-foreground">
+                      Nenhum chamado resolvido com data de abertura real no recorte.
+                    </p>
+                  ) : (
+                    <Table>
+                      <TableBody>
+                        {b.dados.map((l) => (
+                          <TableRow key={l.nome}>
+                            <TableCell className={TYPO.cell}>
+                              <span className="block max-w-[200px] truncate">{l.nome}</span>
+                            </TableCell>
+                            <TableCell className={`${TYPO.num} text-right`}>{l.media}</TableCell>
+                            <TableCell className={`${TYPO.num} text-right text-muted-foreground`}>{l.chamados}</TableCell>
+                          </TableRow>
+                        ))}
+                      </TableBody>
+                    </Table>
+                  )}
+                </CardContent>
+              </Card>
+            ))}
           </div>
 
           {maisAntigos.length > 0 && (

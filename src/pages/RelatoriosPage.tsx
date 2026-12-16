@@ -17,7 +17,7 @@ import { useEquipamentosCatalogo, useUnidadeEquipamentos } from "@/data/equipame
 import { useServidores, calcIdade, faixaEtaria, tempoServicoAnos } from "@/data/servidores";
 import { useTerceirizados } from "@/data/terceirizados";
 import { useContratos, statusFromVigencia } from "@/data/contratos";
-import { useChamados, calcVencimento, isPendente } from "@/data/chamados";
+import { useChamados, calcVencimento, isPendente, ROTULO_GERAL } from "@/data/chamados";
 import {
   BarHorizontal, ChartCard, CoverageBar, Donut, Kpi, PendRow,
 } from "@/components/relatorios/ui";
@@ -237,7 +237,7 @@ export default function RelatoriosPage() {
     [kitRfidStats],
   );
   const chamadosExport = useMemo(
-    () => chamados.map((c) => ({ ...c, unidade: unidadeNome[c.unidade_id] ?? "" })),
+    () => chamados.map((c) => ({ ...c, unidade: c.geral ? ROTULO_GERAL : unidadeNome[c.unidade_id] ?? "" })),
     [chamados, unidadeNome],
   );
 
