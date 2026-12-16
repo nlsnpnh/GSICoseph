@@ -10,9 +10,11 @@ import {
 import { toast } from "@/hooks/use-toast";
 
 export function AnexosSection({
-  chamadoId, podeRemover = true,
+  chamadoId, podeRemover = true, podeEnviar = true,
 }: {
   chamadoId: string;
+  /** Anexar segue quem movimenta o chamado (chamado geral: so a gestao). */
+  podeEnviar?: boolean;
   /** Remover anexo segue a regra de exclusão do chamado (admin/gestor). */
   podeRemover?: boolean;
 }) {
@@ -66,14 +68,22 @@ export function AnexosSection({
         <CardTitle className="flex items-center gap-1.5 text-[11px] font-medium uppercase tracking-[0.14em] text-foreground/70">
           <Paperclip className="h-3.5 w-3.5" />Anexos
         </CardTitle>
-        <Button
-          type="button" size="sm" variant="outline" className="h-7 gap-1 text-xs"
-          disabled={upload.isPending} onClick={() => inputRef.current?.click()}
-        >
-          <Upload className="h-3.5 w-3.5" />
-          {upload.isPending ? "Enviando..." : "Adicionar arquivo"}
-        </Button>
-        <input ref={inputRef} type="file" multiple className="hidden" onChange={(e) => handleFiles(e.target.files)} />
+        {podeEnviar && (
+          <>
+            <Button
+              type="button" size="sm" variant="outline" className="h-7 gap-1 text-xs"
+              disabled={upload.isPending} onClick={() => inputRef.current?.click()}
+            >
+              <Upload className="h-3.5 w-3.5" />
+              {upload.isPending ? "Enviando..." : "Adicionar foto ou PDF"}
+            </Button>
+            <input
+              ref={inputRef} type="file" multiple className="hidden"
+              accept="image/*,application/pdf"
+              onChange={(e) => handleFiles(e.target.files)}
+            />
+          </>
+        )}
       </CardHeader>
       <CardContent className="space-y-3 p-4">
       {isLoading && <p className="text-xs text-muted-foreground">Carregando anexos...</p>}

@@ -89,7 +89,7 @@ Vale saber antes de tentar automatizar qualquer coisa contra o Supabase daqui:
 
 | Caminho | Estado |
 |---|---|
-| HTTPS para `*.supabase.co` e `api.supabase.com` | **bloqueado** — o TLS é interceptado e o handshake morre (curl sai com 35) |
+| HTTPS para `*.supabase.co` e `api.supabase.com` | `curl` puro sai com 35, mas **`curl --ssl-no-revoke`, `Invoke-WebRequest` e o `fetch` do Node passam** (verificado em 16/12/2026): o erro é a checagem de revogação do certificado, não bloqueio. A Management API responde com o token `sbp_` do `.env` |
 | Postgres direto na 5432 (pooler), **com** TLS | bloqueado, `ECONNRESET` |
 | Postgres direto na 5432, **sem** TLS | funciona — é o único caminho de leitura |
 | `supabase gen types --db-url` | conecta, mas exige Docker para subir o `pg-meta`; não há Docker nas máquinas daqui |
@@ -131,7 +131,8 @@ O módulo substituiu a antiga tela de Manutenção. A tabela `ocorrencias` foi
 a FK dos anexos e as policies de storage.
 
 **A regra que sustenta o módulo:** nenhum chamado existe sem `unidade_id` **e**
-`contrato_id`. As duas colunas são `NOT NULL` com `ON DELETE RESTRICT` — apagar
+`contrato_id` — com uma exceção, o **chamado geral** (abaixo), que vale para
+todas as unidades e por isso não tem unidade. As duas colunas são `NOT NULL` com `ON DELETE RESTRICT` — apagar
 uma unidade ou um contrato que tenha chamado é recusado pelo banco, porque o
 chamado perderia a resposta de *onde ocorreu* e *qual contrato responde*.
 
@@ -152,6 +153,49 @@ desvinculava seus contratos em silêncio.
 não tem policy de UPDATE nem de DELETE — o histórico não se reescreve, nem por
 admin. Um trigger em cada INSERT empurra `chamados.ultima_movimentacao`, que é
 o que alimenta "data da última ação" e a busca por chamados parados.
+
+**Categorias.** Cadastro em `chamado_categorias`, mantido pelo admin em
+Configurações. `chamados.categoria` é FK para o **nome**, com `ON UPDATE
+CASCADE`: renomear a categoria renomeia nos chamados. Não há excluir —
+categoria em uso é desativada e some só do "Novo chamado".
+
+**Chamado geral.** `geral = true` e `unidade_id` nulo (um `CHECK` exige uma
+coisa ou outra). A policy de SELECT soma `OR geral`: todos leem. INSERT e
+UPDATE do operador exigem `unidade_id = get_user_unidade_id()`, que um chamado
+sem unidade nunca atende — então só admin/gestor o movimentam. Eventos e
+anexos passaram a exigir `pode_movimentar_chamado()` para escrever (antes
+bastava enxergar o chamado, e o operador comentaria no geral). No front, o
+espelho é `podeMovimentarChamado` em `lib/permissoes.ts`.
+
+**Campos restritos.** O trigger `chamados_campos_restritos` impede o operador
+de mudar `aberto_em`, `origem`, `geral` e `data_abertura_estimada`, e na
+criação força `aberto_em = now()` e origem Manual. A policy deixa o operador
+editar a linha; o trigger protege a data que mede o SLA.
+
+**Contratos oferecidos.** `contratosParaChamado`: só os que `recebe_chamados`
+(o de mão de obra AFS 23/2024 vem desmarcado) e que não estão vencidos
+(`statusFromVigencia`, dia contra dia em Rondônia). Prazo por prioridade em
+`contratos.sla_dias_prioridade` (jsonb `{"Urgente": 1}`); prioridade sem prazo
+próprio cai em `sla_dias`.
+
+**Número.** Único **por contrato** (`chamados_contrato_numero_key`), não no
+sistema inteiro: o número vem do sistema do prestador.
+
+**Importação V2/Movidesk.** `components/chamados/importacao.ts` (puro, com
+teste) lê o CSV e casa cada linha com os cadastros existentes — nome da
+unidade ignorando tipo de traço e espaços, ou `unidades.apelidos` (o nome do
+cliente na V2). A prévia não grava nada; o "Importar" chama
+`importar_chamados()`, que só admin executa, grava tudo numa transação e
+registra o lote em `chamado_importacoes` (auditada). Mesmo número no mesmo
+contrato **atualiza** o chamado, e só se ele também veio da V2 — chamado
+manual nunca é sobrescrito.
+
+As datas da V2 são lidas como hora de Porto Velho (`-04:00` explícito). A
+exportação da V2 traz só a data da última ação: sem data de abertura, o
+chamado entra com a última ação e `data_abertura_estimada = true`, e fica
+**fora do tempo médio e do SLA** — senão todo importado mostraria atendimento
+em 0 dia. Reimportar o arquivo com a data real atualiza o chamado e tira a
+marca; admin/gestor também corrigem a data na tela do chamado.
 
 **Status.** Oito estados no enum `status_chamado`. As transições válidas estão
 em `TRANSICOES` (`src/data/chamados.ts`) — impedem saltos incoerentes, como ir
@@ -411,8 +455,16 @@ Os quatro precisam passar.
 
 Pendências de **dado**, não de código — dependem da COSEPH, não do repositório:
 
-- `contratos.sla_dias` está nulo nos 4 contratos. Sem ele, chamado nasce sem
-  prazo e nada aparece como vencido.
+- `contratos.sla_dias` e `sla_dias_prioridade` estão vazios nos 4 contratos.
+  Sem eles, chamado nasce sem prazo e nada aparece como vencido.
+- Os 222 chamados da V2 de out/nov 2026 entram com **abertura estimada**: a
+  exportação não trouxe abertura nem fechamento. Pedir à V2 a exportação com
+  essas colunas e reimportar.
+- Contrato TECHSCAN 244/2025 (Raio X, porta giratória) vencido desde
+  01/10/2026: enquanto a vigência não for atualizada, essas categorias não têm
+  contrato para abrir chamado.
+- Telefones repetidos a conferir: Vilhena = Cacoal; Centro de Apoio Logístico =
+  Fórum Geral.
 - 9 unidades estão sem nenhum dos três indicadores de segurança. O Guia do
   Sistema aponta quais, para administradores.
 

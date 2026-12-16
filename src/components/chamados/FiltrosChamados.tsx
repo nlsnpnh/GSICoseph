@@ -8,25 +8,30 @@ import { Label } from "@/components/ui/label";
 import {
   Select, SelectContent, SelectItem, SelectTrigger, SelectValue,
 } from "@/components/ui/select";
-import { CATEGORIAS, PRIORIDADES, SERVICOS, STATUS_CHAMADO, empresaCurta } from "@/data/chamados";
+import {
+  ORIGENS, PRIORIDADES, ROTULO_GERAL, SERVICOS, STATUS_CHAMADO, empresaCurta,
+} from "@/data/chamados";
+import { useCategorias } from "@/data/categorias";
+import { useAuth } from "@/contexts/AuthContext";
 import type { Contrato } from "@/data/contratos";
 import type { UnidadePredial } from "@/data/unidades";
-import { PERIODOS, type FiltrosChamado, FILTROS_VAZIOS } from "./filtros";
+import { PERIODOS, UNIDADE_GERAL, type FiltrosChamado, FILTROS_VAZIOS } from "./filtros";
 
 /** Um Select compacto e rotulado — o mesmo formato para todos os filtros. */
 function Filtro({
-  label, valor, onChange, opcoes, todosRotulo,
+  label, valor, onChange, opcoes, todosRotulo, travado = false,
 }: {
   label: string;
   valor: string;
   onChange: (v: string) => void;
   opcoes: { valor: string; rotulo: string }[];
   todosRotulo: string;
+  travado?: boolean;
 }) {
   return (
     <div className="space-y-1">
       <Label className={`${TYPO.eyebrow} text-muted-foreground`}>{label}</Label>
-      <Select value={valor} onValueChange={onChange}>
+      <Select value={valor} onValueChange={onChange} disabled={travado}>
         <SelectTrigger className="h-9"><SelectValue /></SelectTrigger>
         <SelectContent>
           <SelectItem value="all">{todosRotulo}</SelectItem>
@@ -49,6 +54,11 @@ export function FiltrosChamados({
   responsaveis: string[];
   mostrarStatus?: boolean;
 }) {
+  const categorias = useCategorias();
+  // Operador ve a propria unidade e os chamados gerais (RLS); o filtro fica
+  // travado para nao sugerir que ha outras unidades a escolher.
+  const { isOperador } = useAuth();
+  const unidadeTravada = isOperador;
   const set = <K extends keyof FiltrosChamado>(chave: K, valor: FiltrosChamado[K]) =>
     onChange({ ...filtros, [chave]: valor });
 
@@ -60,9 +70,14 @@ export function FiltrosChamados({
       <CardContent className="space-y-3 p-3">
       <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
         <Filtro
-          label="Unidade predial" valor={filtros.unidade} todosRotulo="Todas as unidades"
+          label="Unidade predial" valor={filtros.unidade}
+          todosRotulo={unidadeTravada ? `${unidades[0]?.nome ?? "Minha unidade"} + gerais` : "Todas as unidades"}
           onChange={(v) => set("unidade", v)}
-          opcoes={unidades.map((u) => ({ valor: u.id, rotulo: u.nome }))}
+          travado={unidadeTravada}
+          opcoes={[
+            ...unidades.map((u) => ({ valor: u.id, rotulo: u.nome })),
+            { valor: UNIDADE_GERAL, rotulo: ROTULO_GERAL },
+          ]}
         />
         <Filtro
           label="Contrato" valor={filtros.contrato} todosRotulo="Todos os contratos"
@@ -72,7 +87,7 @@ export function FiltrosChamados({
         <Filtro
           label="Categoria" valor={filtros.categoria} todosRotulo="Todas as categorias"
           onChange={(v) => set("categoria", v)}
-          opcoes={CATEGORIAS.map((c) => ({ valor: c, rotulo: c }))}
+          opcoes={categorias.map((c) => ({ valor: c.nome, rotulo: c.ativo ? c.nome : `${c.nome} (inativa)` }))}
         />
         <Filtro
           label="Serviço" valor={filtros.servico} todosRotulo="Todos os serviços"
@@ -96,6 +111,11 @@ export function FiltrosChamados({
           label="Responsável" valor={filtros.responsavel} todosRotulo="Todos os responsáveis"
           onChange={(v) => set("responsavel", v)}
           opcoes={responsaveis.map((r) => ({ valor: r, rotulo: r }))}
+        />
+        <Filtro
+          label="Origem" valor={filtros.origem} todosRotulo="Todas as origens"
+          onChange={(v) => set("origem", v)}
+          opcoes={ORIGENS.map((o) => ({ valor: o, rotulo: o }))}
         />
 
         <div className="space-y-1">

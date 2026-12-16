@@ -97,3 +97,16 @@ export function podeExcluir(
 ): boolean {
   return atende(EXCLUSAO[recurso], p, unidadeIdRegistro);
 }
+
+/**
+ * Movimentar um chamado (status, mensagem, anexo). Chamado geral vale para
+ * todas as unidades: todos leem, mas so admin/gestor movimentam — espelha
+ * `pode_movimentar_chamado()` e as policies de chamados no banco.
+ */
+export function podeMovimentarChamado(
+  p: PerfilAcesso,
+  chamado: { geral: boolean; unidade_id: string | null },
+): boolean {
+  if (chamado.geral) return p.isAdmin || p.isGestor;
+  return podeEditar(p, "chamados", chamado.unidade_id || null);
+}

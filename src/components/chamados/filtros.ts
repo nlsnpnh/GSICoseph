@@ -25,6 +25,7 @@ export type FiltrosChamado = {
   status: string;
   prioridade: string;
   responsavel: string;
+  origem: string;
   periodo: PeriodoId;
   de: string;
   ate: string;
@@ -32,9 +33,12 @@ export type FiltrosChamado = {
   destaque: "todos" | "vencidos" | "parados";
 };
 
+/** Valor do filtro de unidade que seleciona os chamados gerais. */
+export const UNIDADE_GERAL = "geral";
+
 export const FILTROS_VAZIOS: FiltrosChamado = {
   busca: "", unidade: "all", contrato: "all", categoria: "all", servico: "all",
-  status: "all", prioridade: "all", responsavel: "all",
+  status: "all", prioridade: "all", responsavel: "all", origem: "all",
   periodo: "todos", de: "", ate: "", destaque: "todos",
 };
 
@@ -81,7 +85,9 @@ export function aplicarFiltros(
   const q = f.busca.trim().toLowerCase();
 
   return chamados.filter((c) => {
-    if (f.unidade    !== "all" && c.unidade_id  !== f.unidade)    return false;
+    // "geral" e o valor do filtro para os chamados de todas as unidades.
+    if (f.unidade === UNIDADE_GERAL ? !c.geral : f.unidade !== "all" && c.unidade_id !== f.unidade) return false;
+    if (f.origem     !== "all" && c.origem      !== f.origem)     return false;
     if (f.contrato   !== "all" && c.contrato_id !== f.contrato)   return false;
     if (f.categoria  !== "all" && c.categoria   !== f.categoria)  return false;
     if (f.servico    !== "all" && c.servico     !== f.servico)    return false;

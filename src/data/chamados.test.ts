@@ -1,7 +1,8 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
-  TRANSICOES, calcPrazo, calcVencimento, contratosDaUnidade, diasSemMovimentacao,
-  empresaCurta, isPendente, podeTransicionar, tempoAtendimentoDias,
+  TRANSICOES, calcPrazo, calcVencimento, contratosDaUnidade, contratosParaChamado,
+  diasSemMovimentacao, empresaCurta, isPendente, podeTransicionar, slaDaPrioridade,
+  tempoAtendimentoDias,
   type Chamado, type StatusChamado,
 } from "./chamados";
 import type { Contrato } from "./contratos";
@@ -25,6 +26,8 @@ const chamado = (over: Partial<Chamado> = {}): Chamado => ({
   aberto_em: AGORA, ultima_movimentacao: AGORA,
   prazo: "", resolvido_em: "", fechado_em: "", solucao: "",
   tags: [], cc: [],
+  origem: "Manual", justificativa: "", geral: false,
+  data_abertura_estimada: false, cliente_origem: "",
   ...over,
 });
 
@@ -139,7 +142,8 @@ describe("contratosDaUnidade", () => {
   const contrato = (id: string, unidades: string[]): Contrato => ({
     id, numero: id, empresa: "EMPRESA X LTDA", objeto: "", data_inicio: "", data_fim: "",
     valor_mensal: 0, valor_total: 0, unidade_ids: unidades, fiscal: "", gestor: "",
-    sla: "", sla_dias: null, aditivos: [], apostilamentos: [], observacoes: "",
+    sla: "", sla_dias: null, sla_dias_prioridade: {}, recebe_chamados: true,
+    aditivos: [], apostilamentos: [], observacoes: "",
   });
 
   const contratos = [contrato("k1", ["u1", "u2"]), contrato("k2", ["u2"])];
@@ -154,6 +158,42 @@ describe("contratosDaUnidade", () => {
   });
 });
 
+describe("contratosParaChamado", () => {
+  const base = (over: Partial<Contrato>): Contrato => ({
+    id: "k", numero: "k", empresa: "X", objeto: "", data_inicio: "", data_fim: "2028-06-15",
+    valor_mensal: 0, valor_total: 0, unidade_ids: ["u1"], fiscal: "", gestor: "",
+    sla: "", sla_dias: null, sla_dias_prioridade: {}, recebe_chamados: true,
+    aditivos: [], apostilamentos: [], observacoes: "", ...over,
+  });
+  const contratos = [
+    base({ id: "vigente" }),
+    // Hoje (relogio congelado) e 19/08/2026: este venceu na vespera.
+    base({ id: "vencido", data_fim: "2026-08-18" }),
+    base({ id: "vence-hoje", data_fim: "2026-08-19" }),
+    base({ id: "mao-de-obra", recebe_chamados: false }),
+    base({ id: "outra-unidade", unidade_ids: ["u2"] }),
+  ];
+
+  it("esconde vencido e mao de obra; contrato vale ate o fim do ultimo dia", () => {
+    expect(contratosParaChamado(contratos, { unidadeId: "u1", geral: false }).map((c) => c.id))
+      .toEqual(["vigente", "vence-hoje"]);
+  });
+
+  it("chamado geral aceita contrato de qualquer unidade", () => {
+    expect(contratosParaChamado(contratos, { unidadeId: "", geral: true }).map((c) => c.id))
+      .toEqual(["vigente", "vence-hoje", "outra-unidade"]);
+  });
+});
+
+describe("slaDaPrioridade", () => {
+  it("usa o prazo da prioridade e cai no geral quando ela nao tem", () => {
+    const k = { sla_dias: 5, sla_dias_prioridade: { Urgente: 1 } };
+    expect(slaDaPrioridade(k, "Urgente")).toBe(1);
+    expect(slaDaPrioridade(k, "Baixa")).toBe(5);
+    expect(slaDaPrioridade(null, "Baixa")).toBeNull();
+  });
+});
+
 describe("empresaCurta", () => {
   it("reduz a razao social aos dois primeiros nomes", () => {
     expect(empresaCurta("V2 INTEGRADORA DE SOLUÇÕES E IMPORTAÇÃO EIRELI")).toBe("V2 INTEGRADORA");
@@ -162,5 +202,15 @@ describe("empresaCurta", () => {
 
   it("nome curto passa inteiro", () => {
     expect(empresaCurta("TECHSCAN")).toBe("TECHSCAN");
+  });
+});
+
+describe("tempoAtendimentoDias com abertura estimada", () => {
+  it("nao mede atendimento quando a abertura foi deduzida", () => {
+    expect(tempoAtendimentoDias({
+      aberto_em: "2026-10-02T13:58:00-04:00",
+      resolvido_em: "2026-10-02T13:58:00-04:00",
+      data_abertura_estimada: true,
+    })).toBeNull();
   });
 });

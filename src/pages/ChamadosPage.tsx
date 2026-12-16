@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import {
-  BarChart3, CheckCircle2, Inbox, LayoutGrid, Plus, SlidersHorizontal, Ticket,
+  BarChart3, CheckCircle2, FileUp, Inbox, LayoutGrid, Plus, SlidersHorizontal, Ticket,
 } from "lucide-react";
 import { PageHeader } from "@/components/PageHeader";
 import { EmptyState } from "@/components/EmptyState";
@@ -16,8 +16,9 @@ import { useAuth } from "@/contexts/AuthContext";
 import { useUnidades } from "@/data/unidades";
 import { useContratos } from "@/data/contratos";
 import {
-  useChamados, empresaCurta, isPendente, STATUS_ENCERRADOS, type Chamado,
+  useChamados, empresaCurta, isPendente, ROTULO_GERAL, STATUS_ENCERRADOS, type Chamado,
 } from "@/data/chamados";
+import { ImportarChamadosDialog } from "@/components/chamados/ImportarChamadosDialog";
 import { FiltrosChamados } from "@/components/chamados/FiltrosChamados";
 import { TabelaChamados, type ColunaId } from "@/components/chamados/TabelaChamados";
 import { PainelTab } from "@/components/chamados/PainelTab";
@@ -57,7 +58,8 @@ const COLUNAS_ESCOLHIVEIS: { id: ColunaId; rotulo: string }[] = [
 
 export default function ChamadosPage() {
   const navigate = useNavigate();
-  const { isOperador, unidadeId, podeEditar } = useAuth();
+  const { isAdmin, isOperador, unidadeId, podeEditar } = useAuth();
+  const [importando, setImportando] = useState(false);
   const podeAbrir = podeEditar("chamados", unidadeId);
 
   const todosChamados = useChamados();
@@ -72,7 +74,8 @@ export default function ChamadosPage() {
 
   const nomeUnidade = useMemo(() => {
     const mapa = new Map(todasUnidades.map((u) => [u.id, u.nome]));
-    return (id: string) => mapa.get(id) ?? "—";
+    // Chamado geral nao tem unidade: o id vem vazio.
+    return (id: string) => (id ? mapa.get(id) ?? "—" : ROTULO_GERAL);
   }, [todasUnidades]);
 
   const rotuloContrato = useMemo(() => {
@@ -157,8 +160,18 @@ export default function ChamadosPage() {
         eyebrow="Operação"
         title="Central de Chamados"
         description="Ciclo completo da prestação de serviços: solicitação, encaminhamento, atendimento, acompanhamento e resolução — sempre vinculado a uma unidade predial e a um contrato."
-        actions={podeAbrir ? botaoNovo : undefined}
+        actions={
+          <>
+            {isAdmin && (
+              <Button variant="outline" onClick={() => setImportando(true)}>
+                <FileUp className="mr-1 h-4 w-4" />Importar chamados (CSV)
+              </Button>
+            )}
+            {podeAbrir && botaoNovo}
+          </>
+        }
       />
+      {isAdmin && <ImportarChamadosDialog open={importando} onOpenChange={setImportando} />}
 
       <Tabs defaultValue="pendentes" className="space-y-4">
         {/* Em telas estreitas as abas rolam em vez de quebrar em duas linhas. */}

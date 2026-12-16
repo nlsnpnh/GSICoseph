@@ -16,6 +16,7 @@ import {
 } from "@/components/ui/select";
 import { useAuth, AppRole } from "@/contexts/AuthContext";
 import { useUnidades } from "@/data/unidades";
+import { CategoriasCard } from "@/components/chamados/CategoriasCard";
 import { toast } from "@/hooks/use-toast";
 import { FioAcento } from "@/components/admin/FioAcento";
 
@@ -268,6 +269,8 @@ export default function ConfiguracoesPage() {
           )}
         </CardContent>
       </Card>
+
+      <CategoriasCard />
 
       <Card className="overflow-hidden mt-4 border-border/80 shadow-sm">
         <FioAcento />

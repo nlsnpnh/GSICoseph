@@ -4,7 +4,9 @@ import {
   addDiasISO,
   anoAtual,
   anosCompletosISO,
+  deDataHoraLocal,
   diffDiasISO,
+  paraDataHoraLocal,
   hojeISO,
   isISODate,
   toISODate,
@@ -143,5 +145,22 @@ describe("addAnosISO", () => {
 
   it("aceita anos negativos", () => {
     expect(addAnosISO("2026-08-19", -36)).toBe("1990-08-19");
+  });
+});
+
+describe("paraDataHoraLocal / deDataHoraLocal", () => {
+  it("mostra o instante na hora de Rondonia, nao na do navegador", () => {
+    // 01:30Z do dia 3 ainda e 21:30 do dia 2 em Porto Velho.
+    expect(paraDataHoraLocal("2026-10-03T01:30:00Z")).toBe("2026-10-02T21:30");
+  });
+
+  it("le o campo como hora de Rondonia e faz o caminho de volta", () => {
+    const iso = deDataHoraLocal("2026-10-02T21:30");
+    expect(new Date(iso).toISOString()).toBe("2026-10-03T01:30:00.000Z");
+    expect(paraDataHoraLocal(iso)).toBe("2026-10-02T21:30");
+  });
+
+  it("recusa valor fora do formato", () => {
+    expect(deDataHoraLocal("02/10/2026")).toBe("");
   });
 });
